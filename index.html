@@ -1,0 +1,53 @@
+<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Rimshift • Vector Arcade</title>
+<style>
+*{box-sizing:border-box}body{margin:0;min-height:100vh;background:radial-gradient(ellipse at 54% 45%,#101630,#040711 75%);color:#e6fafa;font:16px system-ui}main{max-width:900px;margin:auto;padding:3vh 18px}header,footer,nav{display:flex;align-items:center;justify-content:space-between;gap:10px}h1{font:italic 900 clamp(36px,8vw,70px)/1 system-ui;letter-spacing:-.07em;margin:8px 0 16px}button{background:#172237;color:#cafff4;border:1px solid #496070;border-radius:6px;padding:12px;cursor:pointer;touch-action:none}button:hover{background:#27414d}section{position:relative;border:1px solid #324052;border-radius:12px;overflow:hidden;background:#040912}canvas{width:100%;height:min(58vh,540px);display:block}aside{position:absolute;inset:0;display:grid;place-content:center;text-align:center;background:#030912ad}aside[hidden]{display:none}h2{font-size:clamp(28px,6vw,54px);margin:0 0 14px}#start{background:#99ffd9;color:#062721;font-weight:bold}footer{font:14px monospace;padding:14px 0;color:#b4cfda}nav{justify-content:center}nav button{min-width:65px}small{color:#92a9b8;display:block;text-align:center;margin:12px}
+</style><main><header><h1>RIMSHIFT</h1><button id="mute">Sound on</button></header><section><canvas aria-label="Vector tunnel game"></canvas><aside><h2 id="message">Enter the rim</h2><button id="start">Start run</button></aside></section><footer><span id="stage"></span><span id="score"></span><span id="life"></span></footer><nav><button data-action="left" aria-label="Move left">◀</button><button data-action="fire">FIRE</button><button data-action="right" aria-label="Move right">▶</button><button id="pause">Pause</button></nav><small>← → move · Space fire · P pause · M sound</small></main>
+<script>
+'use strict';
+const canvas=document.querySelector('canvas'),ctx=canvas.getContext('2d'),overlay=document.querySelector('aside');
+const levels=[['Orbit',12,0,'#42eedb'],['Prism',14,.24,'#a899ff'],['Rift',16,-.38,'#fc82cc'],['Corona',18,.55,'#f8b35b'],['Vortex',20,-.72,'#69e7ff']];
+let level=0,lane=0,lives=3,points=0,enemies=[],shots=[],remaining=0,spawn=0,move=0,fire=0,state='ready',sound=true,audio,last=0;
+const held=new Set();
+function tone(a,b,d,type='square',vol=.035){
+ if(!sound||!audio)return;
+ const t=audio.currentTime,o=audio.createOscillator(),g=audio.createGain();
+ o.type=type;o.frequency.setValueAtTime(a,t);o.frequency.exponentialRampToValueAtTime(b,t+d);
+ g.gain.setValueAtTime(.001,t);g.gain.linearRampToValueAtTime(vol,t+.006);g.gain.exponentialRampToValueAtTime(.001,t+d);
+ o.connect(g);g.connect(audio.destination);o.start(t);o.stop(t+d+.01);
+}
+function hud(){stage.textContent=(level+1)+'/5 · '+levels[level][0];score.textContent=String(points).padStart(6,'0');life.textContent=lives+' lives'}
+function wave(){remaining=7+level*3;enemies=[];shots=[];spawn=.4;lane=0;hud();tone(180,820,.32,'triangle')}
+function panel(mode,title,label){state=mode;held.clear();message.textContent=title;start.textContent=label;overlay.hidden=false}
+function play(){if(!audio&&window.AudioContext)audio=new AudioContext();audio?.resume();if(state!=='paused'){points=0;lives=3;level=0;wave()}state='playing';overlay.hidden=true}
+function toggle(){if(state==='playing')panel('paused','Run paused','Resume');else if(state==='paused')play()}
+start.onclick=play;pause.onclick=toggle;mute.onclick=()=>{sound=!sound;mute.textContent=sound?'Sound on':'Sound off'};
+const bindings={ArrowLeft:'left',ArrowRight:'right',Space:'fire'};
+onkeydown=e=>{if(bindings[e.code]&&state==='playing'){e.preventDefault();held.add(bindings[e.code])}if(!e.repeat&&e.code==='KeyP')toggle();if(!e.repeat&&e.code==='KeyM')mute.click()};
+onkeyup=e=>held.delete(bindings[e.code]);onblur=()=>{if(state==='playing')toggle()};
+for(const btn of document.querySelectorAll('[data-action]')){const a=btn.dataset.action;btn.onpointerdown=e=>{btn.setPointerCapture(e.pointerId);held.add(a)};btn.onlostpointercapture=()=>held.delete(a)}
+function update(dt){
+ const n=levels[level][1];move-=dt;fire-=dt;spawn-=dt;
+ if(move<=0&&(held.has('left')||held.has('right'))){lane=(lane+(held.has('left')?-1:1)+n)%n;move=.095}
+ if(fire<=0&&held.has('fire')){shots.push({lane,z:1});fire=.15;tone(820,130,.1,'sawtooth')}
+ if(remaining&&spawn<=0){enemies.push({lane:Math.floor(Math.random()*n),z:.015});remaining--;spawn=.92-level*.09}
+ for(const e of enemies)e.z+=dt*(.13+.022*level);
+ for(const s of shots){const old=s.z;s.z-=dt*2.3;const hit=enemies.filter(e=>e.lane===s.lane&&e.z>=s.z-.03&&e.z<=old+.03).sort((a,b)=>b.z-a.z)[0];if(hit){enemies.splice(enemies.indexOf(hit),1);s.z=-1;points+=100*(level+1);tone(145,30,.19,'sawtooth');hud()}}
+ shots=shots.filter(s=>s.z>0);
+ for(const e of enemies.filter(e=>e.z>=1)){enemies.splice(enemies.indexOf(e),1);lives--;tone(220,38,.35,'triangle');hud();if(!lives){panel('lost','Hull breached','Play again');return}}
+ if(!remaining&&!enemies.length){if(level===4){panel('won','All five sectors cleared','Play again');tone(270,1080,.5,'triangle')}else{level++;wave()}}
+}
+function render(){
+ const w=canvas.clientWidth,h=canvas.clientHeight,dpr=Math.min(devicePixelRatio,2);
+ if(canvas.width!==Math.round(w*dpr)||canvas.height!==Math.round(h*dpr)){canvas.width=Math.round(w*dpr);canvas.height=Math.round(h*dpr)}
+ ctx.setTransform(dpr,0,0,dpr,0,0);ctx.clearRect(0,0,w,h);
+ const [,n,twist,color]=levels[level],r=Math.min(w*.43,h*.43);
+ function xy(i,z){const a=i*2*Math.PI/n-Math.PI/2+twist*(1-z),k=(.085+.915*z)*r*(1+.10*Math.cos((level+2)*a)*Math.min(level,1));return [w*.5+Math.cos(a)*k+(1-z)*r*.14,h*.5+Math.sin(a)*k]}
+ function line(pts,c,width){ctx.beginPath();pts.forEach(([x,y],i)=>i?ctx.lineTo(x,y):ctx.moveTo(x,y));ctx.strokeStyle=c;ctx.lineWidth=width;ctx.stroke()}
+ for(const z of [0,.1,.24,.43,.68,1])line(Array.from({length:n+1},(_,i)=>xy(i,z)),z===1?color:color+'59',z===1?2:1);
+ for(let i=0;i<n;i++)line([0,.24,.5,.75,1].map(z=>xy(i,z)),color+'88',1);
+ for(const e of enemies){const k=.18;line([xy(e.lane+k,e.z),xy(e.lane+.5,e.z+.055),xy(e.lane+1-k,e.z),xy(e.lane+.5,e.z-.045),xy(e.lane+k,e.z)],'#ff657e',3)}
+ for(const s of shots)line([xy(s.lane+.5,s.z),xy(s.lane+.5,Math.min(1,s.z+.09))],'#fffcbc',3);
+ line([xy(lane,1.025),xy(lane+.5,.94),xy(lane+1,1.025),xy(lane+.5,1.08),xy(lane,1.025)],'#ffed93',3)
+}
+function frame(t){if(state==='playing')update(Math.min((t-last)/1000,.04));last=t;render();requestAnimationFrame(frame)}hud();requestAnimationFrame(frame);
+</script></html>
